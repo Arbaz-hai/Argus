@@ -1,17 +1,20 @@
 # Demo replay fixtures
 
-`demo_cases.json` is the deterministic source used by replay mode. It contains four
-small, hand-curated demo cases:
+`demo_cases.json` (schema version 2) is the deterministic source used by replay mode. It
+contains five curated research records built from public documents:
 
-- WeWork, Bed Bath & Beyond, and Bird Global as failure cases.
-- Carvana as the survivor control.
+- WeWork, Bed Bath & Beyond, Bird Global and SVB Financial Group as failure cases.
+- Carvana as the survivor control (distress without failure).
 
-The fixture excerpts, financial values, claim wording, and summaries are deliberately
-short **synthetic demo material**. They are not substitutes for an SEC filing or other
-primary source. Each item retains a public-style source URL and evidence key so that
-the application can demonstrate traceability without storing complete third-party
-documents.
+Each case holds 12-13 sources (SEC EDGAR filing indexes, regulator releases, court/claims-agent
+pages), 17-20 evidence summaries, a dated timeline, annual metrics (`FY####` periods),
+competing hypotheses, verified and rejected claims, a pattern match and a narrative report.
 
-Live or record mode must replace these excerpts with fetched source text and must run
-the normal quote, date, and numeric verification checks. Replay mode must never present
-fixture content as newly fetched data.
+Evidence `text` fields are concise summaries of the cited documents, not verbatim quotes.
+Figures are rounded or approximate and should be verified against the original filings
+before reliance. This is not investment advice.
+
+
+Live or record mode must replace these summaries with fetched source text and run the normal
+quote, date and numeric verification checks. Replay mode must never present fixture content
+as newly fetched data.

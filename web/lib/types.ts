@@ -44,10 +44,13 @@ export interface TimelineEvent {
   description: string;
   evidence_ids: string[];
   confidence: Confidence;
+  significance?: string;
 }
 
+export type MetricName = "Revenue" | "Cash" | "Net loss" | "Operating cash flow" | "Total debt" | "Total deposits";
+
 export interface Metric {
-  metric: "Revenue" | "Cash" | "Net loss" | "Operating cash flow";
+  metric: MetricName;
   period: string;
   value: number;
   unit: "USD" | "USD millions";
@@ -89,13 +92,53 @@ export interface Hypothesis {
   missing: string[];
   confidence: Confidence;
   critic_notes: string;
+  reasoning?: string;
+}
+
+export interface CompanyProfile {
+  industry?: string;
+  headquarters?: string;
+  founded?: string;
+  founders?: string;
+  exchange?: string;
+  business_model?: string;
+  description?: string;
+  peak_valuation?: string;
+  key_people?: Array<{ name: string; role: string; period?: string }>;
+}
+
+export interface KeyFinding {
+  title: string;
+  finding: string;
+  reasoning?: string;
+  evidence_ids: string[];
+}
+
+export interface Narrative {
+  executive_summary?: string;
+  key_findings: KeyFinding[];
+  root_cause_assessment?: string;
+  warning_signs: Array<{ signal: string; first_seen?: string; evidence_ids: string[] }>;
+  lessons: string[];
+}
+
+export interface SourceRecord {
+  id: string;
+  title: string;
+  url: string;
+  publisher: string;
+  published_at?: string;
+  source_type?: string;
 }
 
 export interface PatternMatch {
   archetype: string;
   score: number;
   description: string;
-  similar_cases: Array<{ name: string; similarity: string; difference: string }>;
+  similar_cases: Array<{ name: string; similarity: string; difference: string; outcome?: string }>;
+  similarities?: string[];
+  differences?: string[];
+  caution?: string;
 }
 
 export interface VerificationReport {
@@ -110,6 +153,8 @@ export interface ResearchRun {
   state: "queued" | "running" | "completed" | "completed_with_limits" | "failed";
   started_at: string;
   replay?: boolean;
+  /** A built-in synthetic case was explicitly selected; it becomes replay after loading. */
+  fixture?: boolean;
   node_status: NodeStatus[];
   evidence: Evidence[];
   events: TimelineEvent[];
@@ -121,6 +166,9 @@ export interface ResearchRun {
   patterns: PatternMatch;
   verification: VerificationReport;
   report: { title: string; summary: string; limitations: string[] };
+  profile?: CompanyProfile;
+  narrative?: Narrative;
+  sources?: SourceRecord[];
 }
 
 export interface AssistantCitation {
@@ -135,4 +183,7 @@ export interface AssistantMessage {
   language?: string;
   citations?: AssistantCitation[];
   created_at: string;
+  engine?: "qwen" | "sarvam" | "offline";
+  model?: string;
+  notice?: string;
 }

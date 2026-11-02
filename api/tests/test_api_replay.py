@@ -49,7 +49,7 @@ def test_replay_run_exposes_evidence_outcome_and_grounded_chat() -> None:
 
 def test_bundled_demo_card_can_start_a_run_by_cik_when_its_short_id_is_not_a_database_id() -> None:
     with TestClient(app) as client:
-        created = client.post("/api/research", json={"company_id": "bird", "cik": "1577967"})
+        created = client.post("/api/research", json={"company_id": "bird", "cik": "1861449", "use_replay": True})
         assert created.status_code == 202
         assert created.json()["company"]["legal_name"] == "Bird Global, Inc."
         assert client.get(f"/api/research/{created.json()['id']}").json()["state"] == "completed"

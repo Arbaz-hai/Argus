@@ -109,11 +109,33 @@ def _xbrl_points(company_facts: dict[str, Any], cik: str) -> tuple[list[dict[str
 
 
 async def _collect_live(state: RunState, sec: SecProvider, exa: ExaProvider) -> dict[str, Any]:
+    """Collect independent public-data sources without discarding SEC evidence.
+
+    Each upstream request is useful on its own.  In particular, a temporary DNS
+    failure for a news search must not turn a successful SEC Company Facts
+    response into a failed research collection.  We record a plain-language
+    limitation for the run and let downstream nodes work only with the evidence
+    that was actually retrieved.
+    """
+
     company = state.get("company", {})
     cik = str(company.get("cik", ""))
     if not cik:
         raise ValueError("A confirmed company CIK is required for live collection.")
-    submissions, facts = await asyncio.gather(sec.submissions(cik), sec.company_facts(cik))
+    submissions_result, facts_result = await asyncio.gather(
+        sec.submissions(cik), sec.company_facts(cik), return_exceptions=True
+    )
+    errors: list[str] = []
+    submissions: dict[str, Any] = {}
+    facts: dict[str, Any] = {}
+    if isinstance(submissions_result, Exception):
+        errors.append("SEC filing-index data was temporarily unavailable; filing timeline coverage is limited.")
+    else:
+        submissions = submissions_result
+    if isinstance(facts_result, Exception):
+        errors.append("SEC XBRL financial data was temporarily unavailable; financial analysis is limited.")
+    else:
+        facts = facts_result
     sources, metrics, evidence = _xbrl_points(facts, cik)
     filings = submissions.get("filings", {}).get("recent", {})
     events: list[dict[str, Any]] = []
@@ -137,9 +159,14 @@ async def _collect_live(state: RunState, sec: SecProvider, exa: ExaProvider) -> 
             source_key, evidence_key = f"S-NEWS-{index:03d}", f"E-NEWS-{index:03d}"
             sources.append({"source_key": source_key, "url": url, "publisher": result.get("author") or "Public reporting", "source_type": "news", "title": result.get("title")})
             evidence.append({"evidence_key": evidence_key, "source_key": source_key, "text": content[:4000], "quote_start": 0, "quote_end": min(500, len(content))})
-    except ProviderUnavailable:
-        pass
-    return {"sources": sources, "evidence": evidence, "events": events, "metrics": metrics}
+    except Exception:
+        # Discovery is supplementary.  Do not expose transport details or drop
+        # the primary SEC evidence when it is down.
+        errors.append("Supplementary public-reporting discovery was unavailable; SEC evidence was retained.")
+    result: dict[str, Any] = {"sources": sources, "evidence": evidence, "events": events, "metrics": metrics}
+    if errors:
+        result["errors"] = errors
+    return result
 
 
 async def _extract_live(state: RunState, cerebras: CerebrasProvider) -> dict[str, Any]:

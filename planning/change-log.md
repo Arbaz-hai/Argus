@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 2026-11-01 - Separated built-in demonstration cards from arbitrary live lookup. The four labelled synthetic cases now explicitly load their matching replay fixtures even while `DEMO_MODE=live`; searched SEC-reporting companies continue to run live. This resolves the empty WeWork view caused by the SEC Company Facts endpoint returning 404 for its CIK. See [web experience](components/web-experience.md) and [Phase 6 results](test-results/phase-06.md).
+
+- 2026-11-01 - Fixed the live dashboard completion race: WebSocket progress could mark a run complete before metrics, events, and report records were fetched, leaving a misleading empty view. The browser now completes one final data refresh before it stops polling. Verified against a Good Times Restaurants run containing 95 metrics and 38 events. See [web experience](components/web-experience.md) and [Phase 6 results](test-results/phase-06.md).
+
+- 2026-11-01 - Expanded live-company discovery beyond the four replay cards: SEC directory search now accepts legal name, ticker, and CIK and stores confirmed public-company identities by CIK. Collection keeps usable SEC evidence when a separate SEC endpoint or supplementary discovery is temporarily unavailable, and records a clear coverage limit. Added detailed findings and a visible verification ledger to the UI. See [evidence pipeline](components/evidence-pipeline.md), [web experience](components/web-experience.md), [ADR-007](decisions/ADR-007-sec-public-company-lookup.md), [Phase 2 results](test-results/phase-02.md), and [Phase 6 results](test-results/phase-06.md).
+
 ### Planning baseline
 
 - Renamed `architechture.md` to `architecture.md` and corrected references.

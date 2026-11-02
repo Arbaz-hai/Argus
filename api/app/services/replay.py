@@ -108,6 +108,7 @@ def _replay_pattern_match(
         "archetype_key": archetype_key,
         "archetype": archetype.get("name", archetype_key.replace("_", " ").title()),
         "score": raw_match.get("score", 1.0),
+        "caution": archetype.get("caution", ""),
         "description": archetype.get("definition", raw_match.get("description", "")),
         "similarities": similarities,
         "differences": differences or [str(archetype.get("caution", ""))],
@@ -237,23 +238,35 @@ def load_replay_case(db: Session, run: ResearchRun, company: Company, fixtures_d
         )
     run.node_status = {stage: "done" for stage in GRAPH_STAGES}
     run.state = case.get("state", "completed")
+    claims = case.get("claims", [])
+    narrative = case.get("narrative") or {}
+    limitations = narrative.get("limitations") or [
+        "Public records can identify contributors to a decline; they cannot prove a single cause.",
+        "This is not investment or financial advice.",
+    ]
     run.final_report = case.get("report") or {
+        "title": narrative.get("title") or f"{company.legal_name}: evidence-backed failure analysis",
+        "summary": narrative.get("executive_summary")
+        or (outcome or {}).get("summary", "The completed run contains only evidence-linked findings."),
         "company": case.get("company", {}),
+        "profile": case.get("profile", {}),
+        "narrative": narrative,
+        "sources": case.get("sources", []),
         "outcome": outcome,
         "timeline": case.get("events", []),
         "financials": case.get("metrics", []),
         "inflections": case.get("inflections", []),
         "hypotheses": case.get("hypotheses", []),
-        "claims": [item for item in case.get("claims", []) if item.get("result") == "supported"],
+        "claims": [item for item in claims if item.get("result") == "supported"],
         "pattern_match": _replay_pattern_match(
             case.get("pattern_match"), fixtures_dir, company.legal_name
         ),
         "verification": {
-            "checked": len(case.get("claims", [])),
-            "supported": len([item for item in case.get("claims", []) if item.get("result") == "supported"]),
-            "removed": len([item for item in case.get("claims", []) if item.get("result") != "supported"]),
+            "checked": len(claims),
+            "supported": len([item for item in claims if item.get("result") == "supported"]),
+            "removed": len([item for item in claims if item.get("result") != "supported"]),
         },
-        "limitations": "Synthetic replay fixture. It demonstrates evidence flow, not investment research.",
+        "limitations": limitations,
     }
     db.add(run)
     db.commit()

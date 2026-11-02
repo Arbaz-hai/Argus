@@ -37,6 +37,9 @@ class ResearchStartRequest(APIModel):
     # The dashboard's bundled replay cards use stable short IDs while the database
     # assigns UUIDs. CIK lets the API resolve those cards safely to the seeded row.
     cik: str | None = Field(default=None, min_length=1, max_length=10)
+    # Built-in cards are deliberately synthetic, evidence-shaped demo cases.
+    # A client must opt in explicitly; arbitrary company searches remain live.
+    use_replay: bool = False
 
 
 class ResearchStartResponse(APIModel):
@@ -170,7 +173,7 @@ class ReportResponse(APIModel):
 class AssistantMessageRequest(APIModel):
     conversation_id: str | None = None
     text: str = Field(min_length=1, max_length=5_000)
-    language: Literal["auto", "en", "hi", "bn", "pa", "gu", "or", "ta", "te", "kn", "ml"] = "auto"
+    language: Literal["auto", "en", "hi"] = "auto"
 
 
 class AssistantFinalEvent(APIModel):

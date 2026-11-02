@@ -13,6 +13,21 @@ describe("live API safety", () => {
     await expect(startResearch(savedCompanies[1])).rejects.toThrow("Could not start live research");
   });
 
+  it("explicitly requests a fixture only for a built-in demo card", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "fixture-run" }), { status: 202 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const run = await startResearch(savedCompanies[0], true);
+
+    expect(run.fixture).toBe(true);
+    expect(run.replay).toBe(false);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+      company_id: "wework",
+      cik: "1813756",
+      use_replay: true,
+    });
+  });
+
   it("keeps the caller responsible for preserving the last live view when refresh fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unavailable", { status: 503 })));
     await expect(loadRun("live-run-123", savedCompanies[1])).rejects.toThrow("Could not refresh live research");

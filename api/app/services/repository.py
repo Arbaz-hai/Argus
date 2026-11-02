@@ -27,6 +27,30 @@ def ensure_demo_companies(db: Session) -> list[Company]:
     return db.scalars(select(Company).order_by(Company.legal_name)).all()
 
 
+def upsert_public_company(db: Session, identity: dict[str, str]) -> Company:
+    """Persist a SEC-directory identity so it can be selected for a research run."""
+
+    cik = str(identity["cik"])
+    company = db.scalar(select(Company).where(Company.cik == cik))
+    if company is None:
+        company = Company(
+            legal_name=str(identity["legal_name"]),
+            cik=cik,
+            ticker=str(identity.get("ticker") or "") or None,
+            status="public_company",
+        )
+        db.add(company)
+    else:
+        company.legal_name = str(identity["legal_name"])
+        company.ticker = str(identity.get("ticker") or "") or None
+        if company.status != "demo":
+            company.status = "public_company"
+        db.add(company)
+    db.commit()
+    db.refresh(company)
+    return company
+
+
 def source_hash(url: str, text: str) -> str:
     return hashlib.sha256(f"{url}\n{text}".encode()).hexdigest()
 

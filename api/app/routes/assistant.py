@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -11,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import get_db
-from ..dependencies import get_sarvam_provider
+from ..dependencies import get_qwen_provider, get_sarvam_provider
 from ..models import ResearchRun
 from ..providers.base import ProviderError, ProviderUnavailable
+from ..providers.qwen import QwenProvider
 from ..providers.sarvam import SarvamProvider
 from ..schemas import AssistantMessageRequest, SpeechRequest, TranscriptionResponse
 from ..services.conversation import ConversationService, wav_duration_ms
@@ -28,12 +31,35 @@ def _run_or_404(db: Session, run_id: str) -> ResearchRun:
     return run
 
 
-def _service(db: Session, settings: Settings, sarvam: SarvamProvider) -> ConversationService:
-    return ConversationService(db, settings, sarvam)
+def _service(db: Session, settings: Settings, sarvam: SarvamProvider, qwen: QwenProvider | None = None) -> ConversationService:
+    return ConversationService(db, settings, sarvam, qwen)
+
+
+def _speakable(text: str) -> str:
+    """Strip receipts and markdown so speech reads the answer, not its formatting."""
+
+    without_tags = re.sub(r"\[[Ee]-\d{3,}\]", "", text)
+    return re.sub(r"[*_#`>]|^\s*[-•]\s*", "", without_tags, flags=re.MULTILINE).strip()
 
 
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.get("/status")
+def assistant_status(
+    run_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    sarvam: SarvamProvider = Depends(get_sarvam_provider),
+    qwen: QwenProvider = Depends(get_qwen_provider),
+) -> dict[str, object]:
+    """Tell the UI which engine will answer first, without exposing any credential."""
+
+    _run_or_404(db, run_id)
+    engines = _service(db, settings, sarvam, qwen).engines()
+    name, _, model = engines[0] if engines else ("offline", None, "offline-analyst")
+    return {"engine": name, "model": model, "voice": bool(settings.sarvam_api_key)}
 
 
 @router.post("/messages")
@@ -43,9 +69,10 @@ async def send_assistant_message(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     sarvam: SarvamProvider = Depends(get_sarvam_provider),
+    qwen: QwenProvider = Depends(get_qwen_provider),
 ) -> StreamingResponse:
     run = _run_or_404(db, run_id)
-    service = _service(db, settings, sarvam)
+    service = _service(db, settings, sarvam, qwen)
     try:
         reply = await service.reply(
             run,
@@ -57,8 +84,10 @@ async def send_assistant_message(
         raise HTTPException(status_code=404, detail={"code": "conversation_not_found", "message": str(error)}) from error
 
     async def event_stream() -> AsyncIterator[str]:
-        # The response stays stream-shaped for incremental Sarvam support without changing the public API.
-        yield _sse("assistant.text.delta", {"text": reply.text})
+        # The full answer is checked before streaming starts; chunks only pace the display.
+        for chunk in re.findall(r"\S+\s*", reply.text):
+            yield _sse("assistant.text.delta", {"text": chunk})
+            await asyncio.sleep(0.008)
         yield _sse(
             "assistant.final",
             {
@@ -67,6 +96,9 @@ async def send_assistant_message(
                 "text": reply.text,
                 "citations": reply.citations,
                 "language": reply.language,
+                "engine": reply.engine,
+                "model": reply.model,
+                "notice": reply.notice,
             },
         )
 
@@ -120,7 +152,7 @@ async def synthesize_assistant_speech(
     service = _service(db, settings, sarvam)
     try:
         message = service.message_for_speech(run_id, request.message_id)
-        audio, media_type = await sarvam.synthesize(message.content, language=message.language)
+        audio, media_type = await sarvam.synthesize(_speakable(message.content), language=message.language)
     except LookupError as error:
         raise HTTPException(status_code=404, detail={"code": "message_not_found", "message": str(error)}) from error
     except ProviderUnavailable as error:

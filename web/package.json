@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sync-fixtures": "node -e \"require('fs').copyFileSync('../fixtures/demo_cases.json','lib/fixtures/demo_cases.json')\""
   },
   "dependencies": {
     "next": "^15.2.0",

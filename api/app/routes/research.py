@@ -14,7 +14,6 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -52,7 +51,6 @@ from ..schemas import (
     SourceRead,
     TimelineResponse,
 )
-from ..services.pdf_report import build_report_pdf
 from ..services.replay import load_replay_case
 from ..services.repository import get_run_or_none
 from ..services.research import execute_run, start_run
@@ -112,7 +110,7 @@ def create_research_run(
     if not company:
         raise _not_found("Company")
     run = start_run(db, company)
-    if settings.is_replay:
+    if settings.is_replay or request.use_replay:
         background_tasks.add_task(_load_replay_task, run.id, settings.fixture_path)
     else:
         background_tasks.add_task(execute_run, run.id)
@@ -194,18 +192,28 @@ def get_report(run_id: str, db: Session = Depends(get_db)) -> ReportResponse:
     return ReportResponse(report=run.final_report)
 
 
-@router.get("/{run_id}/report.pdf")
-def get_report_pdf(run_id: str, db: Session = Depends(get_db)) -> Response:
-    run = get_run_or_none(db, run_id)
-    if not run:
+@router.get("/{run_id}/evidence")
+def list_evidence(run_id: str, db: Session = Depends(get_db)) -> dict[str, list[EvidenceRead]]:
+    """Every saved receipt for a run, so a report can print a complete evidence appendix."""
+
+    if not get_run_or_none(db, run_id):
         raise _not_found("Research run")
-    company = db.get(Company, run.company_id)
-    slug = "".join(ch if ch.isalnum() else "-" for ch in (company.legal_name if company else "report")).strip("-")
-    return Response(
-        content=build_report_pdf(db, run),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{slug}-failure-report.pdf"'},
-    )
+    rows = db.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.evidence_key)).all()
+    sources = {source.id: source for source in db.scalars(select(Source).where(Source.run_id == run_id)).all()}
+    return {
+        "evidence": [
+            EvidenceRead(
+                id=row.id,
+                evidence_key=row.evidence_key,
+                source_id=row.source_id,
+                text=row.text,
+                quote_start=row.quote_start,
+                quote_end=row.quote_end,
+                source=SourceRead.model_validate(sources[row.source_id]) if row.source_id in sources else None,
+            )
+            for row in rows
+        ]
+    }
 
 
 @router.get("/evidence/{evidence_id}", response_model=EvidenceRead)

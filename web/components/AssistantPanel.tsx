@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { streamAssistantMessage, synthesizeSpeech, transcribeAudio } from "../lib/api";
+import { getAssistantStatus, streamAssistantMessage, synthesizeSpeech, transcribeAudio, type AssistantStatus } from "../lib/api";
 import type { AssistantMessage, ResearchRun } from "../lib/types";
+import RichText from "./RichText";
 
 interface Props {
   run: ResearchRun;
@@ -12,6 +13,28 @@ interface Props {
 interface RecorderSession {
   stop: () => Promise<Blob>;
   dispose: () => void;
+}
+
+const ENGINE_NAMES = { qwen: "Qwen3", sarvam: "Sarvam", offline: "Offline analyst" } as const;
+
+const SUGGESTIONS = [
+  "Why did this company fail?",
+  "Explain the real reasons behind the collapse",
+  "Summarise the key findings",
+  "What happened to cash and revenue?",
+  "What were the earliest warning signs?",
+  "Walk me through the timeline",
+  "What lessons does this case teach?",
+  "इस कंपनी के डूबने के मुख्य कारण क्या थे?",
+];
+
+function welcome(run: ResearchRun): AssistantMessage {
+  return {
+    id: "welcome",
+    role: "assistant",
+    content: `Hi, I'm ARGUS. Ask me anything about **${run.company.legal_name}** — why it failed, the numbers, the people, the timeline, or any evidence receipt. I'll walk you through the reasons behind each fact, the way an analyst would, and cite the evidence as I go.`,
+    created_at: new Date().toISOString(),
+  };
 }
 
 function assistantLanguage(language: string | undefined): "auto" | "en" | "hi" {
@@ -105,14 +128,8 @@ async function startWavRecording(): Promise<RecorderSession> {
 }
 
 export default function AssistantPanel({ run, onEvidence }: Props) {
-  const [messages, setMessages] = useState<AssistantMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content: "Ask about this research run. I answer from verified evidence only and will say when the record cannot support an answer.",
-      created_at: new Date().toISOString(),
-    },
-  ]);
+  const [messages, setMessages] = useState<AssistantMessage[]>(() => [welcome(run)]);
+  const [status, setStatus] = useState<AssistantStatus>();
   const [draft, setDraft] = useState("");
   const [conversationId, setConversationId] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -120,11 +137,16 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
   const [voiceMessage, setVoiceMessage] = useState<string>();
   const recorderRef = useRef<RecorderSession | null>(null);
   const stopTimer = useRef<number | undefined>(undefined);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<HTMLAudioElement | null>(null);
+  const playRequest = useRef(0);
+  const [playback, setPlayback] = useState<{ id: string; state: "loading" | "playing" }>();
+  const ready = ["completed", "completed_with_limits"].includes(run.state);
 
-  // A recording belongs to one run only. Navigating away or switching companies
-  // must release the microphone immediately instead of waiting for the timer.
+  // A conversation belongs to one run only. Switching companies starts a new
+  // conversation and must release the microphone immediately.
   useEffect(() => {
-    setMessages([{ id: "welcome", role: "assistant", content: "Ask about this research run. I answer from verified evidence only and will say when the record cannot support an answer.", created_at: new Date().toISOString() }]);
+    setMessages([welcome(run)]);
     setConversationId(undefined);
     setVoiceMessage(undefined);
     return () => {
@@ -132,7 +154,18 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
       recorderRef.current?.dispose();
       recorderRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.id]);
+
+  useEffect(() => {
+    setStatus(undefined);
+    if (!ready) return;
+    void getAssistantStatus(run.id).then(setStatus).catch(() => setStatus({ engine: "offline", model: "offline-analyst", voice: false }));
+  }, [run.id, ready]);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages]);
 
   const send = useCallback(async (rawText: string, language: "auto" | "en" | "hi" = "auto") => {
     const text = rawText.trim();
@@ -146,8 +179,8 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     try {
       await streamAssistantMessage(run.id, text, conversationId, {
         onDelta: (delta) => setMessages((current) => current.map((message) => message.id === pendingId ? { ...message, content: `${message.content}${delta}` } : message)),
-        onFinal: ({ messageId, citations, language, conversationId: returnedConversationId }) => {
-          setMessages((current) => current.map((message) => message.id === pendingId ? { ...message, id: messageId, citations, language } : message));
+        onFinal: ({ messageId, citations, language: replyLanguage, conversationId: returnedConversationId, engine, model, notice }) => {
+          setMessages((current) => current.map((message) => message.id === pendingId ? { ...message, id: messageId, citations, language: replyLanguage, engine, model, notice } : message));
           setConversationId(returnedConversationId ?? `conversation-${run.id}`);
         },
       }, language);
@@ -183,10 +216,11 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
       await stopRecording();
       return;
     }
-    if (run.replay) {
-      setVoiceMessage("Voice needs a live Sarvam connection. Replay mode remains available through typed chat.");
+    if (!status?.voice) {
+      setVoiceMessage("Voice questions need the ARGUS API with a Sarvam key. Typed chat works now.");
       return;
     }
+    stopPlayback();
     try {
       recorderRef.current = await startWavRecording();
       setRecording(true);
@@ -197,63 +231,113 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     }
   };
 
+  /** Stop whatever reply is playing (or still loading) and release its audio. */
+  const stopPlayback = useCallback(() => {
+    playRequest.current += 1;
+    const player = playerRef.current;
+    if (player) {
+      player.pause();
+      URL.revokeObjectURL(player.src);
+      playerRef.current = null;
+    }
+    setPlayback(undefined);
+  }, []);
+
+  useEffect(() => stopPlayback, [run.id, stopPlayback]);
+
+  // Only one reply plays at a time: Listen on another message stops the current one,
+  // and the playing message's button becomes Stop.
   const play = async (message: AssistantMessage) => {
-    if (run.replay) {
-      setVoiceMessage("Spoken replies are unavailable in replay mode. The verified text remains visible above.");
+    if (playback?.id === message.id) {
+      stopPlayback();
       return;
     }
+    stopPlayback();
+    if (!status?.voice) {
+      setVoiceMessage("Spoken replies need the ARGUS API with a Sarvam key. The cited text remains visible above.");
+      return;
+    }
+    const request = playRequest.current;
+    setPlayback({ id: message.id, state: "loading" });
     try {
-      setVoiceMessage("Preparing spoken reply…");
       const audio = await synthesizeSpeech(run.id, message.id);
-      const url = URL.createObjectURL(audio);
-      const player = new Audio(url);
-      player.onended = () => URL.revokeObjectURL(url);
+      if (request !== playRequest.current) return; // Stopped or replaced while loading.
+      const player = new Audio(URL.createObjectURL(audio));
+      playerRef.current = player;
+      player.onended = () => { if (playerRef.current === player) stopPlayback(); };
       await player.play();
+      setPlayback({ id: message.id, state: "playing" });
       setVoiceMessage(undefined);
     } catch (error) {
+      if (request !== playRequest.current) return;
+      stopPlayback();
       setVoiceMessage(error instanceof Error ? error.message : "Speech synthesis failed. The text answer is still available.");
     }
   };
+
+  const engineLabel = status ? `${ENGINE_NAMES[status.engine]}${status.engine === "offline" ? "" : ` · ${status.model}`}` : ready ? "Connecting…" : "Waiting for run";
+  const asked = messages.some((message) => message.role === "user");
 
   return (
     <section className="assistant-panel" aria-label="Evidence assistant">
       <div className="assistant-heading">
         <div>
-          <p className="eyebrow">Sarvam research assistant</p>
-          <h2>Ask the evidence</h2>
+          <p className="eyebrow">ARGUS research assistant</p>
+          <h2>Ask anything about {run.company.legal_name}</h2>
         </div>
-        <span className="trust-badge">Read-only · cited</span>
+        <span className={`engine-badge ${status?.engine ?? "pending"}`} title={status && status.engine !== "offline" ? `Answers are generated by ${ENGINE_NAMES[status.engine]} and checked against this run's receipts.` : "Answers are assembled from the run's verified records."}>{engineLabel}</span>
       </div>
-      <p className="assistant-note">English, Hindi, and mixed-language questions are supported. The assistant cannot change this report or create new findings.</p>
+      <p className="assistant-note">English, Hindi and Hinglish are supported. Follow-up questions keep the conversation&apos;s context. Facts carry clickable evidence receipts; the assistant cannot change the report.</p>
 
-      <div className="message-list" aria-live="polite">
+      <div className="message-list" aria-live="polite" ref={listRef}>
         {messages.map((message) => (
           <article key={message.id} className={`message ${message.role}`}>
-            <div className="message-role">{message.role === "assistant" ? "Research assistant" : "You"}</div>
-            <p>{message.content || <span className="typing">Thinking</span>}</p>
-            {message.role === "assistant" && message.content && (
+            <div className="message-role">{message.role === "assistant" ? <><img src="/argus-mark.webp" alt="" />ARGUS</> : "You"}</div>
+            {message.content ? <RichText text={message.content} onEvidence={onEvidence} /> : <p><span className="typing">Thinking</span></p>}
+            {message.role === "assistant" && message.content && !message.id.startsWith("welcome") && !message.id.startsWith("assistant-pending") && (
               <div className="message-actions">
+                {!!message.citations?.length && <span className="message-sources">Sources</span>}
                 {message.citations?.map((citation) => (
                   <button key={citation.evidence_id} type="button" className="citation" onClick={() => onEvidence(citation.evidence_id)}>
                     {citation.evidence_id}
                   </button>
                 ))}
-                {!message.id.startsWith("welcome") && <button type="button" className="text-button" onClick={() => void play(message)}>Listen</button>}
+                <button
+                  type="button"
+                  className={`text-button listen-button ${playback?.id === message.id ? playback.state : ""}`}
+                  onClick={() => void play(message)}
+                  aria-pressed={playback?.id === message.id}
+                >
+                  {playback?.id === message.id ? (playback.state === "loading" ? "■ Loading… (stop)" : "■ Stop") : "▶ Listen"}
+                </button>
+                {message.engine && <span className="message-engine">{message.engine === "offline" ? ENGINE_NAMES.offline : `${ENGINE_NAMES[message.engine]} · ${message.model ?? ""}`}</span>}
               </div>
             )}
+            {message.notice && messages.find((item) => item.notice === message.notice)?.id === message.id && <p className="message-notice">{message.notice}</p>}
           </article>
         ))}
       </div>
 
+      {!sending && <div className="suggestions" aria-label="Suggested questions">
+        {(asked ? SUGGESTIONS.slice(2, 6) : SUGGESTIONS).map((suggestion) => <button key={suggestion} type="button" onClick={() => void send(suggestion)}>{suggestion}</button>)}
+      </div>}
       {voiceMessage && <p className="voice-status" role="status">{voiceMessage}</p>}
       <form className="assistant-compose" onSubmit={(event) => { event.preventDefault(); void send(draft); }}>
         <label className="sr-only" htmlFor="assistant-question">Ask a question about this run</label>
-        <textarea id="assistant-question" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask about cash, events, outcome, or evidence…" rows={2} disabled={sending} />
+        <textarea
+          id="assistant-question"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(draft); } }}
+          placeholder="Ask a question — why did it fail, what happened to cash, who was CEO…"
+          rows={2}
+          disabled={sending}
+        />
         <div className="compose-actions">
           <button type="button" className={`voice-button ${recording ? "recording" : ""}`} onClick={() => void toggleRecording()} aria-pressed={recording} disabled={sending}>
             {recording ? "Stop & send" : "Voice question"}
           </button>
-          <button className="primary-button" type="submit" disabled={!draft.trim() || sending}>{sending ? "Checking…" : "Ask"}</button>
+          <button className="primary-button" type="submit" disabled={!draft.trim() || sending}>{sending ? "Thinking…" : "Ask"}</button>
         </div>
       </form>
     </section>
