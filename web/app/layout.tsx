@@ -19,7 +19,12 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Michroma&display=swap" rel="stylesheet" />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <footer style={{ padding: "1rem", textAlign: "center" }}>
+          <small>&copy; 2026 Arbaz · <a href="https://github.com/Arbaz-hai/Argus/issues">Report an issue</a></small>
+        </footer>
+      </body>
     </html>
   );
 }
