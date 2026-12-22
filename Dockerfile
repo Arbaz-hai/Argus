@@ -4,7 +4,7 @@ COPY web/ .
 ENV NEXT_PUBLIC_API_BASE_URL=""
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm ci && npm run build
-FROM python:3.11-slim-bookworm
+FROM python:3.12-slim-bookworm
 WORKDIR /srv
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=web /web/.next/standalone /srv/web
