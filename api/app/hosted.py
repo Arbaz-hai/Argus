@@ -25,4 +25,5 @@ from .routes import assistant, companies, health, research
 for module in (health, companies, research, assistant):
     app.include_router(module.router, prefix="/api")
 
+app.include_router(research.ws_router)
 install_google_login(app)

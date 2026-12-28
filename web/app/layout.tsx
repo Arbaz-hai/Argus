@@ -22,7 +22,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         {children}
         <footer style={{ padding: "1rem", textAlign: "center" }}>
-          <small>&copy; 2026 Arbaz · <a href="https://github.com/Arbaz-hai/Argus/issues">Report an issue</a></small>
+          {process.env.NEXT_PUBLIC_API_BASE_URL === "" && <a href="/account">Account · </a>}<small>&copy; 2026 Arbaz · <a href="https://github.com/Arbaz-hai/Argus/issues">Report an issue</a></small>
         </footer>
       </body>
     </html>

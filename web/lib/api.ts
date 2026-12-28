@@ -150,7 +150,7 @@ export async function getEvidence(runId: string, evidenceId: string): Promise<Ev
 export function researchWebSocketUrl(runId: string): string | null {
   if (runId.startsWith("demo-")) return null;
   try {
-    const url = new URL(apiBase);
+    const url = new URL(apiBase || window.location.origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = `/ws/research/${encodeURIComponent(runId)}`;
     return url.toString();
