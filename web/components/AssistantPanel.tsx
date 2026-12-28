@@ -135,6 +135,12 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState<string>();
+  type Recognition = {
+    lang: string; start(): void; stop(): void; abort(): void;
+    onresult(event: {results: ArrayLike<ArrayLike<{transcript:string}>>}): void;
+    onerror(): void; onend(): void;
+  };
+  const speechRef = useRef<Recognition | null>(null);
   const recorderRef = useRef<RecorderSession | null>(null);
   const stopTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -146,11 +152,15 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
   // A conversation belongs to one run only. Switching companies starts a new
   // conversation and must release the microphone immediately.
   useEffect(() => {
+    setRecording(false);
     setMessages([welcome(run)]);
     setConversationId(undefined);
     setVoiceMessage(undefined);
     return () => {
       window.clearTimeout(stopTimer.current);
+      const speech = speechRef.current;
+      speechRef.current = null;
+      speech?.abort();
       recorderRef.current?.dispose();
       recorderRef.current = null;
     };
@@ -217,7 +227,38 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
       return;
     }
     if (!status?.voice) {
-      setVoiceMessage("Voice questions need the ARGUS API with a Sarvam key. Typed chat works now.");
+      if (speechRef.current) { speechRef.current.stop(); return; }
+      const browser = window as Window & {SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition};
+      const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+      if (!Speech) { setVoiceMessage("This browser does not support dictation. Type your question instead."); return; }
+      stopPlayback();
+      try {
+        const speech = new Speech();
+        speech.lang = navigator.language || "en-IN";
+        speechRef.current = speech;
+        speech.onresult = event => {
+          if (speechRef.current !== speech) return;
+          setDraft(event.results[0][0].transcript);
+          setVoiceMessage("Review the transcript and press Ask.");
+        };
+        speech.onerror = () => {
+          if (speechRef.current === speech) setVoiceMessage("Dictation unavailable. Check microphone permission or type your question.");
+        };
+        speech.onend = () => {
+          if (speechRef.current !== speech) return;
+          speechRef.current = null;
+          window.clearTimeout(stopTimer.current);
+          setRecording(false);
+        };
+        speech.start();
+        setRecording(true);
+        setVoiceMessage("Listening with browser dictation. Tap again to stop.");
+        stopTimer.current = window.setTimeout(() => speech.stop(), 30000);
+      } catch {
+        speechRef.current = null;
+        setRecording(false);
+        setVoiceMessage("Could not start dictation. Check microphone access.");
+      }
       return;
     }
     stopPlayback();
@@ -234,6 +275,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
   /** Stop whatever reply is playing (or still loading) and release its audio. */
   const stopPlayback = useCallback(() => {
     playRequest.current += 1;
+    window.speechSynthesis?.cancel();
     const player = playerRef.current;
     if (player) {
       player.pause();
@@ -254,7 +296,18 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     }
     stopPlayback();
     if (!status?.voice) {
-      setVoiceMessage("Spoken replies need the ARGUS API with a Sarvam key. The cited text remains visible above.");
+      if (!window.speechSynthesis) { setVoiceMessage("Speech playback is unavailable in this browser."); return; }
+      const token = playRequest.current;
+      const utterance = new SpeechSynthesisUtterance(message.content);
+      utterance.lang = message.language === "hi" ? "hi-IN" : "en-IN";
+      utterance.onend = () => { if (token === playRequest.current) setPlayback(undefined); };
+      utterance.onerror = () => {
+        if (token !== playRequest.current) return;
+        setPlayback(undefined);
+        setVoiceMessage("Could not play the reply. Check your browser's speech settings.");
+      };
+      setPlayback({ id: message.id, state: "playing" });
+      window.speechSynthesis.speak(utterance);
       return;
     }
     const request = playRequest.current;
