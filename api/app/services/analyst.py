@@ -91,7 +91,7 @@ class OfflineAnalyst:
     def greeting(self) -> str:
         outcome = self.d.outcome.status.replace("_", " ") if self.d.outcome else "an open outcome"
         return (
-            f"Hello! I'm the ARGUS research assistant for **{self.d.name.rstrip(".")}**. This run documents {outcome} with "
+            f"Hello! I'm the ARGUS research assistant for **{self.d.name.rstrip('.')}**. This run documents {outcome} with "
             f"{len(self.d.evidence)} evidence receipts, {len(self.d.events)} dated events and {len(self.d.hypotheses)} "
             "competing explanations. Ask me why it failed, what the cash or revenue trend was, when key events "
             "happened, which warning signs appeared first, or what a specific receipt such as E-001 says."
@@ -259,8 +259,8 @@ class OfflineAnalyst:
         self.cited = []
         if not self.d.completed:
             return (
-                f"This research run is currently {self.d.run.state}. I can report its progress, but I cannot make "
-                "evidence-backed findings until verification finishes.",
+                (f"This research run is currently {self.d.run.state}. I can report its progress, but I cannot make "
+                "evidence-backed findings until verification finishes."),
                 [],
             )
         q = question.casefold().strip()

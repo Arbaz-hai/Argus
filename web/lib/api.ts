@@ -12,13 +12,12 @@ function isReplay(): boolean {
 
 async function asJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(detail || `Request failed (${response.status})`);
+    throw new Error(`Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
 }
 
-export async function searchCompanies(query: string): Promise<Company[]> {
+export async function searchCompanies(query: string, onUnavailable?: () => void): Promise<Company[]> {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return savedCompanies;
   try {
@@ -28,6 +27,7 @@ export async function searchCompanies(query: string): Promise<Company[]> {
     // Duplicate IDs would make React reuse stale rows across searches.
     return [...new Map(companies.map((company) => [company.id, company])).values()];
   } catch {
+    onUnavailable?.();
     return savedCompanies.filter((company) =>
       [company.legal_name, company.ticker, company.cik].filter(Boolean).join(" ").toLowerCase().includes(normalized),
     );
@@ -59,7 +59,8 @@ function pendingRun(id: string, company: Company, fixture = false): ResearchRun 
     state: "running",
     replay: false,
     fixture,
-    node_status: replayRun.node_status.map((node, index) => ({ ...node, state: index === 0 ? "running" : "queued", detail: undefined })),
+    started_at: new Date().toISOString(),
+    node_status: [],
     evidence: [],
     events: [],
     metrics: [],
@@ -122,7 +123,7 @@ export async function loadRun(runId: string, company: Company = replayRun.compan
       report: report.report,
       evidence: evidence.evidence ?? [],
     }, company, fixture);
-    return { ...run, node_status: run.node_status.length > 0 ? run.node_status : replayRun.node_status };
+    return run;
   } catch (error) {
     throw new Error(`Could not refresh live research: ${error instanceof Error ? error.message : "service unavailable"}`);
   }

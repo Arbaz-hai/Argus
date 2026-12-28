@@ -152,6 +152,8 @@ export interface ResearchRun {
   company: Company;
   state: "queued" | "running" | "completed" | "completed_with_limits" | "failed";
   started_at: string;
+  completed_at?: string;
+  error_message?: string;
   replay?: boolean;
   /** A built-in synthetic case was explicitly selected; it becomes replay after loading. */
   fixture?: boolean;

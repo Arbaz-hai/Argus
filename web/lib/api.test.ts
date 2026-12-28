@@ -19,6 +19,7 @@ describe("live API safety", () => {
 
     const run = await startResearch(savedCompanies[0], true);
 
+    expect(run.node_status).toEqual([]);
     expect(run.fixture).toBe(true);
     expect(run.replay).toBe(false);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
