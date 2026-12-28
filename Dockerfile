@@ -3,6 +3,7 @@ WORKDIR /web
 COPY web/ .
 ENV NEXT_PUBLIC_API_BASE_URL=""
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 RUN npm ci && npm run build
 FROM python:3.12-slim-bookworm
 WORKDIR /srv

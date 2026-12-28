@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAssistantStatus, streamAssistantMessage, synthesizeSpeech, transcribeAudio, type AssistantStatus } from "../lib/api";
 import type { AssistantMessage, ResearchRun } from "../lib/types";
+import { infer } from "../lib/device";
 import RichText from "./RichText";
 
 interface Props {
@@ -130,6 +131,9 @@ async function startWavRecording(): Promise<RecorderSession> {
 export default function AssistantPanel({ run, onEvidence }: Props) {
   const [messages, setMessages] = useState<AssistantMessage[]>(() => [welcome(run)]);
   const [status, setStatus] = useState<AssistantStatus>();
+  const [device, setDevice] = useState(false);
+  const [decoding, setDecoding] = useState(false);
+  const activeRun = useRef(run.id);
   const [draft, setDraft] = useState("");
   const [conversationId, setConversationId] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -152,6 +156,8 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
   // A conversation belongs to one run only. Switching companies starts a new
   // conversation and must release the microphone immediately.
   useEffect(() => {
+    activeRun.current = run.id;
+    setDecoding(false);
     setRecording(false);
     setMessages([welcome(run)]);
     setConversationId(undefined);
@@ -179,7 +185,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
 
   const send = useCallback(async (rawText: string, language: "auto" | "en" | "hi" = "auto") => {
     const text = rawText.trim();
-    if (!text || sending) return;
+    if (!text || sending || decoding) return;
     const userMessage: AssistantMessage = { id: `user-${Date.now()}`, role: "user", content: text, created_at: new Date().toISOString() };
     const pendingId = `assistant-pending-${Date.now()}`;
     setMessages((current) => [...current, userMessage, { id: pendingId, role: "assistant", content: "", created_at: new Date().toISOString() }]);
@@ -187,6 +193,28 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     setSending(true);
     setVoiceMessage(undefined);
     try {
+      if (device) {
+        const records = run.evidence.filter(e => e.quote || e.text);
+        const words = text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+        const score = (e: typeof records[number]) => words.filter(w =>
+          (e.title + " " + (e.quote || e.text)).toLowerCase().includes(w)).length;
+        const candidates = records.sort((a,b) => score(b)-score(a)).slice(0,64);
+        if (!candidates.length) throw new Error("No evidence is available yet.");
+        const passages = candidates.map(e => (e.title + " " + (e.quote || e.text)).slice(0,460));
+        setVoiceMessage("MiniLM is ranking source passages on this device…");
+        const ranked = await infer<{index:number; score:number}[]>({query:text, passages});
+        if (activeRun.current !== run.id) return;
+        setVoiceMessage(undefined);
+        const matches = ranked.filter(hit => hit.score > 0.2).map(hit => candidates[hit.index]);
+        const content = matches.length ? "Closest source passages\n\n" + matches.map(e =>
+          "[" + e.id + "] " + (e.quote || e.text || "").slice(0,460)).join("\n\n")
+          : "No close source match. Try a different phrase or switch to the report analyst.";
+        setMessages(current => current.map(m => m.id === pendingId ? {...m,
+          id: "device-" + pendingId, content, citations:matches.map(e => ({evidence_id:e.id})),
+          notice:"MiniLM ranked up to 64 excerpts. Check the original sources for context."
+        } : m));
+        return;
+      }
       await streamAssistantMessage(run.id, text, conversationId, {
         onDelta: (delta) => setMessages((current) => current.map((message) => message.id === pendingId ? { ...message, content: `${message.content}${delta}` } : message)),
         onFinal: ({ messageId, citations, language: replyLanguage, conversationId: returnedConversationId, engine, model, notice }) => {
@@ -195,6 +223,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
         },
       }, language);
     } catch (error) {
+      setVoiceMessage(undefined);
       setMessages((current) => current.map((message) => message.id === pendingId ? {
         ...message,
         content: `I could not reach the research assistant. You can still inspect the evidence directly. (${error instanceof Error ? error.message : "Unknown error"})`,
@@ -202,7 +231,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     } finally {
       setSending(false);
     }
-  }, [conversationId, run.id, sending]);
+  }, [conversationId, run.id, run.evidence, sending, device, decoding]);
 
   const stopRecording = useCallback(async () => {
     const session = recorderRef.current;
@@ -213,20 +242,32 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     try {
       const audio = await session.stop();
       setVoiceMessage("Transcribing your question…");
+      if (device) {
+        setDecoding(true);
+        const pcm = new Int16Array(await audio.arrayBuffer(),44);
+        if (!pcm.some(n => Math.abs(n) > 120)) throw new Error("No speech detected. Check microphone access.");
+        const transcript = await infer<string>({samples:Float32Array.from(pcm,n => n / 32768)});
+        if (activeRun.current !== run.id) return;
+        setDraft(transcript);
+        setVoiceMessage("Review the transcript and press Ask.");
+        return;
+      }
       const result = await transcribeAudio(run.id, audio);
       setVoiceMessage(`Heard: ${result.text}`);
       await send(result.text, assistantLanguage(result.language));
     } catch (error) {
-      setVoiceMessage(error instanceof Error ? error.message : "Voice transcription failed. Please type your question.");
+      if (activeRun.current === run.id) setVoiceMessage(error instanceof Error ? error.message : "Please type your question.");
+    } finally {
+      if (activeRun.current === run.id) setDecoding(false);
     }
-  }, [run.id, send]);
+  }, [run.id, send, device]);
 
   const toggleRecording = async () => {
     if (recorderRef.current) {
       await stopRecording();
       return;
     }
-    if (!status?.voice) {
+    if (!device && !status?.voice) {
       if (speechRef.current) { speechRef.current.stop(); return; }
       const browser = window as Window & {SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition};
       const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
@@ -265,7 +306,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     try {
       recorderRef.current = await startWavRecording();
       setRecording(true);
-      setVoiceMessage("Recording — tap again to send. The maximum recording length is 30 seconds.");
+      setVoiceMessage("Recording — tap again to stop. The maximum recording length is 30 seconds.");
       stopTimer.current = window.setTimeout(() => void stopRecording(), 30_000);
     } catch (error) {
       setVoiceMessage(error instanceof Error ? error.message : "Microphone access was unavailable.");
@@ -295,7 +336,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
       return;
     }
     stopPlayback();
-    if (!status?.voice) {
+    if (device || !status?.voice) {
       if (!window.speechSynthesis) { setVoiceMessage("Speech playback is unavailable in this browser."); return; }
       const token = playRequest.current;
       const utterance = new SpeechSynthesisUtterance(message.content);
@@ -328,7 +369,7 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
     }
   };
 
-  const engineLabel = status ? `${ENGINE_NAMES[status.engine]}${status.engine === "offline" ? "" : ` · ${status.model}`}` : ready ? "Connecting…" : "Waiting for run";
+  const engineLabel = device ? "MiniLM · On device" : status ? `${ENGINE_NAMES[status.engine]}${status.engine === "offline" ? "" : ` · ${status.model}`}` : ready ? "Connecting…" : "Waiting for run";
   const asked = messages.some((message) => message.role === "user");
 
   return (
@@ -338,9 +379,13 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
           <p className="eyebrow">ARGUS research assistant</p>
           <h2>Ask anything about {run.company.legal_name}</h2>
         </div>
-        <span className={`engine-badge ${status?.engine ?? "pending"}`} title={status && status.engine !== "offline" ? `Answers are generated by ${ENGINE_NAMES[status.engine]} and checked against this run's receipts.` : "Answers are assembled from the run's verified records."}>{engineLabel}</span>
+        <span className={`engine-badge ${status?.engine ?? "pending"}`} title={device ? "Semantic search over evidence on this device" : status && status.engine !== "offline" ? `Answers are generated by ${ENGINE_NAMES[status.engine]} and checked against this run's receipts.` : "Answers are assembled from the run's verified records."}>{engineLabel}</span>
       </div>
-      <p className="assistant-note">English, Hindi and Hinglish are supported. Follow-up questions keep the conversation&apos;s context. Facts carry clickable evidence receipts; the assistant cannot change the report.</p>
+      <label className="assistant-note" style={{display:"block",cursor:"pointer"}}>
+        <input type="checkbox" checked={device} disabled={sending || recording || decoding}
+          onChange={e => {setDevice(e.target.checked); setVoiceMessage(undefined);}} /> On-device AI · English evidence search and Whisper dictation
+      </label>
+      {device ? <p className="assistant-note">Models download from Hugging Face on first use. Audio and queries stay in this browser. Each search is independent.</p> : <p className="assistant-note">English, Hindi and Hinglish are supported. Follow-up questions keep the conversation&apos;s context. Facts carry clickable evidence receipts; the assistant cannot change the report.</p>}
 
       <div className="message-list" aria-live="polite" ref={listRef}>
         {messages.map((message) => (
@@ -387,10 +432,10 @@ export default function AssistantPanel({ run, onEvidence }: Props) {
           disabled={sending}
         />
         <div className="compose-actions">
-          <button type="button" className={`voice-button ${recording ? "recording" : ""}`} onClick={() => void toggleRecording()} aria-pressed={recording} disabled={sending}>
-            {recording ? "Stop & send" : "Voice question"}
+          <button type="button" className={`voice-button ${recording ? "recording" : ""}`} onClick={() => void toggleRecording()} aria-pressed={recording} disabled={sending || decoding}>
+            {recording ? (device || !status?.voice ? "Stop" : "Stop & send") : "Voice question"}
           </button>
-          <button className="primary-button" type="submit" disabled={!draft.trim() || sending}>{sending ? "Thinking…" : "Ask"}</button>
+          <button className="primary-button" type="submit" disabled={!draft.trim() || sending || decoding}>{sending ? "Thinking…" : "Ask"}</button>
         </div>
       </form>
     </section>
