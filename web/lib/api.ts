@@ -1,3 +1,4 @@
+import { readApi, ready } from "./gateway";
 import { answerFromReplay, replayRun, runFromFixture, savedCompanies } from "./demo-data";
 import { mapEvidence, mapRun, type RunParts } from "./mapping";
 import type { AssistantCitation, Company, Evidence, ResearchRun } from "./types";
@@ -12,22 +13,23 @@ function isReplay(): boolean {
 
 async function asJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(detail || `Request failed (${response.status})`);
+    throw new Error(`Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
 }
 
-export async function searchCompanies(query: string): Promise<Company[]> {
+export async function searchCompanies(query: string, onUnavailable?: () => void, signal?: AbortSignal): Promise<Company[]> {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return savedCompanies;
   try {
-    const response = await fetch(`${apiBase}/api/companies/search?q=${encodeURIComponent(query)}`, { cache: "no-store" });
+    await ready();
+    const response = await readApi(`${apiBase}/api/companies/search?q=${encodeURIComponent(query)}`, signal);
     const payload = await asJson<Company[] | { items?: Company[]; results?: Company[] }>(response);
     const companies = Array.isArray(payload) ? payload : (payload.results ?? payload.items ?? []);
     // Duplicate IDs would make React reuse stale rows across searches.
     return [...new Map(companies.map((company) => [company.id, company])).values()];
   } catch {
+    onUnavailable?.();
     return savedCompanies.filter((company) =>
       [company.legal_name, company.ticker, company.cik].filter(Boolean).join(" ").toLowerCase().includes(normalized),
     );
@@ -36,6 +38,7 @@ export async function searchCompanies(query: string): Promise<Company[]> {
 
 export async function startResearch(company: Company, useReplay = false): Promise<ResearchRun> {
   try {
+    await ready();
     const response = await fetch(`${apiBase}/api/research`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -59,7 +62,8 @@ function pendingRun(id: string, company: Company, fixture = false): ResearchRun 
     state: "running",
     replay: false,
     fixture,
-    node_status: replayRun.node_status.map((node, index) => ({ ...node, state: index === 0 ? "running" : "queued", detail: undefined })),
+    started_at: new Date().toISOString(),
+    node_status: [],
     evidence: [],
     events: [],
     metrics: [],
@@ -87,7 +91,8 @@ function pendingRun(id: string, company: Company, fixture = false): ResearchRun 
 }
 
 async function endpoint<T>(runId: string, suffix: string): Promise<T> {
-  const response = await fetch(`${apiBase}/api/research/${encodeURIComponent(runId)}${suffix}`, { cache: "no-store" });
+  const url = `${apiBase}/api/research/${encodeURIComponent(runId)}${suffix}`;
+  const response = process.env.NEXT_PUBLIC_ARGUS_BACKEND ? await readApi(url) : await fetch(url, {cache:"no-store"});
   return asJson<T>(response);
 }
 
@@ -122,7 +127,7 @@ export async function loadRun(runId: string, company: Company = replayRun.compan
       report: report.report,
       evidence: evidence.evidence ?? [],
     }, company, fixture);
-    return { ...run, node_status: run.node_status.length > 0 ? run.node_status : replayRun.node_status };
+    return run;
   } catch (error) {
     throw new Error(`Could not refresh live research: ${error instanceof Error ? error.message : "service unavailable"}`);
   }
@@ -150,7 +155,7 @@ export async function getEvidence(runId: string, evidenceId: string): Promise<Ev
 export function researchWebSocketUrl(runId: string): string | null {
   if (runId.startsWith("demo-")) return null;
   try {
-    const url = new URL(apiBase);
+    const url = new URL(process.env.NEXT_PUBLIC_ARGUS_BACKEND || apiBase || window.location.origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = `/ws/research/${encodeURIComponent(runId)}`;
     return url.toString();
