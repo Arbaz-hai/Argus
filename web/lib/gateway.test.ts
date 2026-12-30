@@ -17,3 +17,15 @@ it("does not retry permanent errors",async()=>{
   expect((await readApi("/api/not-found")).status).toBe(404);
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("waits through a temporary HTML page on the JSON API",async()=>{
+  vi.useFakeTimers();
+  const request=vi.fn()
+    .mockResolvedValueOnce(new Response("<html>Starting</html>",{headers:{"content-type":"text/html"}}))
+    .mockResolvedValueOnce(Response.json({status:"ok"}));
+  vi.stubGlobal("fetch",request);
+  const result=readApi("/api/health");
+  await vi.runAllTimersAsync();
+  expect(await (await result).json()).toEqual({status:"ok"});
+  expect(request).toHaveBeenCalledTimes(2);
+});

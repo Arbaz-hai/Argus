@@ -1,8 +1,8 @@
 // Only GETs are safe to repeat. A failed POST may already have created a run.
 const transient = new Set([502, 503, 504]);
 export async function readApi(url: string, signal?: AbortSignal) {
-  const deadline = Date.now() + 70000;
-  for (const delay of [0, 900, 2000, 4000, 6500, 9000, 12000, 15000]) {
+  const deadline = Date.now() + 120000;
+  for (const delay of [0, 900, 2000, 4000, 6500, 9000, 12000, 15000, 18000, 20000, 20000]) {
     if (Date.now() + delay >= deadline) break;
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     signal?.throwIfAborted();
@@ -12,7 +12,9 @@ export async function readApi(url: string, signal?: AbortSignal) {
         cache: "no-store",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
-      if (!transient.has(result.status)) return result;
+      // Render can serve an HTML startup screen with HTTP 200 to a JSON client.
+      const startupPage = result.ok && result.headers.get("content-type")?.includes("text/html");
+      if (!transient.has(result.status) && !startupPage) return result;
       void result.body?.cancel().catch(() => {});
     } catch (error) {
       signal?.throwIfAborted();

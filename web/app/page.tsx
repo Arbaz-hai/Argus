@@ -854,7 +854,7 @@ export default function HomePage() {
   >("replay");
   const [landing, setLanding] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
-  const [light, setLight] = useState(false);
+
   const [history, setHistory] = useState<
     Array<{ id: string; company: Company; fixture: boolean }>
   >([]);
@@ -865,7 +865,7 @@ export default function HomePage() {
   const receipt = useRef(0);
   useEffect(() => {
     try {
-      setLight(localStorage.getItem("argus-theme") === "light");
+
       const entries = JSON.parse(localStorage.getItem("argus-history") || "[]");
       if (Array.isArray(entries))
         setHistory(
@@ -1168,7 +1168,7 @@ export default function HomePage() {
     );
   return (
     <div
-      className={`shell ${collapsed ? "compact" : ""} ${light ? "light" : ""} ${ready && detail && view !== "report" && view !== "assistant" ? "withRail" : ""}`}
+      className={`shell ${collapsed ? "compact" : ""} ${ready && detail && view !== "report" && view !== "assistant" ? "withRail" : ""}`}
     >
       <a className="skip" href="#workspace">
         Skip navigation
@@ -1345,19 +1345,6 @@ export default function HomePage() {
           <section className="picker">
             <h1>Workspace settings</h1>
             <p>Preferences apply to this browser.</p>
-            <button
-              className="choice"
-              role="switch"
-              aria-checked={light}
-              onClick={() => {
-                setLight(!light);
-                try {
-                  localStorage.setItem("argus-theme", String(!light));
-                } catch {}
-              }}
-            >
-              Light workspace <b>{light ? "On" : "Off"}</b>
-            </button>
             <button
               className="choice"
               onClick={() => {

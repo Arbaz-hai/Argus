@@ -10,7 +10,10 @@ export const metadata: Metadata = {
   icons: { icon: "/argus-mark.webp", apple: "/argus-mark.webp" },
 };
 
-export const viewport: Viewport = { themeColor: "#09090b" };
+export const viewport: Viewport = {
+  themeColor: "#ffffff",
+  colorScheme: "light",
+};
 
 export default function RootLayout({
   children,
