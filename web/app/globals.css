@@ -4,26 +4,11 @@
 }
 :root,
 .shell {
-  color-scheme: dark;
-  --bg: #09090b;
-  --surface: #111114;
-  --lift: #18181e;
-  --edge: #29292f;
-  --fg: #f5f5f8;
-  --body: #c2c2cd;
-  --muted: #a1a1b1;
-  --brand: #6366f1;
-  --ink: #a8abff;
-  --cyan: #22d3ee;
-  --green: #10b981;
-  --warn: #f59e0b;
-  --red: #ef4444;
-  --danger: #ff8585;
   --mono: "JetBrains Mono Variable", monospace;
-}
-.light {
-  color-scheme: light;
-  --bg: #f5f6fa;
+  --brand: #4f46e5;
+  --red: #bd2740;
+  color-scheme: only light;
+  --bg: #ffffff;
   --surface: white;
   --lift: #eeeff7;
   --edge: #d6d8e4;
@@ -342,7 +327,7 @@ time,
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #b1b4ff;
+  color: var(--ink);
   letter-spacing: 0.14em;
 }
 .pulse {
@@ -362,14 +347,14 @@ time,
   font-weight: 590;
 }
 .pitch em {
-  color: #9596ff;
+  color: var(--ink);
   font-style: normal;
 }
 .pitch p {
   max-width: 516px;
   font-size: clamp(16px, 1.29vw, 19px);
   line-height: 1.66;
-  color: #afafbf;
+  color: var(--body);
   letter-spacing: -0.01em;
 }
 .pitch .actions {
@@ -384,7 +369,7 @@ time,
 .signal {
   width: 110%;
   margin: -5% 0 -5% -4%;
-  color: #bdc2ed;
+  color: var(--ink);
 }
 .orbit {
   transform-origin: 300px 230px;
@@ -442,7 +427,7 @@ time,
   scrollbar-width: thin;
 }
 .caseTabs {
-  background: #0e0e12;
+  background: var(--lift);
   font:
     500 13px "Inter Variable",
     sans-serif;
